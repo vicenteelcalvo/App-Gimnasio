@@ -54,7 +54,8 @@ textarea{resize:vertical;margin-top:6px}
 .last{font-size:13px;color:var(--mut);margin-top:4px}
 .prog{margin:-8px 0 10px}
 .sets{margin-top:8px}
-.set{display:grid;grid-template-columns:22px 1fr 22px 1fr 32px 46px;align-items:center;gap:6px;padding:4px 0}
+.set{display:grid;grid-template-columns:20px 1fr 1fr 0.75fr 46px;align-items:center;gap:6px;padding:4px 0}
+.sethead{display:grid;grid-template-columns:20px 1fr 1fr 0.75fr 46px;gap:6px;color:var(--mut);font-size:12px;text-align:center;margin-top:8px}
 .set .n{color:var(--mut);font-weight:700;text-align:center}
 .set .u{color:var(--mut);font-size:12px}
 .set input{text-align:center;padding:10px 4px;font-size:18px}
@@ -87,12 +88,7 @@ svg.spark{width:100%;height:110px;display:block;margin:6px 0 2px}
 .seg.sm{margin:8px 0 0}.seg.sm button{padding:5px;font-size:13px}
 .prevnote{font-size:14px;border-color:var(--acc2)}
 .lastnote{font-size:13px;color:var(--txt);background:var(--card2);border-radius:8px;padding:6px 9px;margin-top:6px}
-.delta{font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;white-space:nowrap}
-.d-up{background:var(--acc);color:var(--onacc)}.d-down{background:#4a2326;color:var(--red)}.d-eq{background:var(--card2);color:var(--mut)}
-.cmp{padding:9px 0;border-top:1px solid var(--line)}.cmp:first-child{border-top:0}
-.cmp small{display:block;color:var(--mut);font-size:13px}
 .warn{color:var(--yel);font-size:13px}
-.wbadge{font-size:12px;font-weight:700;color:var(--yel);border:1px solid var(--yel);border-radius:999px;padding:1px 7px;white-space:nowrap}
 table.rec{width:100%;border-collapse:collapse;font-size:14px}
 table.rec td{padding:6px 0;border-top:1px solid var(--line)}table.rec tr:first-child td{border-top:0}
 table.rec td:nth-child(2){font-weight:700;text-align:right}table.rec td:nth-child(3){color:var(--mut);text-align:right;width:90px}
@@ -143,10 +139,11 @@ const hm=t=>new Date(t).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-dig
 const mmss=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
 const dur=s=>s.end?Math.round((s.end-s.start)/60000)+' min':'';
 const vol=s=>s.exercises.reduce((a,e)=>a+e.sets.reduce((b,x)=>b+(x.w||0)*(x.r||0),0),0);
-const e1rm=x=>x.w&&x.r?x.w*(1+x.r/30):0;
+// 1RM est. (Epley) usando reps + RIR (RIR limitado a 5: estimaciones más allá son poco fiables)
+const e1rm=x=>x.w&&x.r?x.w*(1+(x.r+Math.min(5,Math.max(0,x.rir||0)))/30):0;
 const rr=e=>(e.repMin&&e.repMax&&e.repMin!==e.repMax)?`${e.repMin}–${e.repMax}`:(e.repMax||e.repMin||'');
 const scheme=e=>`${e.sets||'?'}×${rr(e)||'?'}`;
-const setTxt=x=>(x.w!=null?fmt(x.w)+'×':'')+(x.r??'–');
+const setTxt=x=>(x.w!=null?fmt(x.w)+'×':'')+(x.r??'–')+(x.rir!=null?' @'+x.rir:'');
 
 /* ================= datos (v2) =================
  exercises: catálogo con config y peso de trabajo
@@ -209,7 +206,8 @@ function judge(ex,entry){
   const maxW=Math.max(...ws),top=ex.repMax||ex.repMin,work=entry.sets.filter(x=>x.w===maxW);
   const hit=!!top&&work.length>=(ex.sets||1)&&work.every(x=>(x.r||0)>=top);
   const inc=ex.inc??S.settings.inc;
-  return{maxW,hit,next:hit?Math.round((maxW+inc)*100)/100:maxW};
+  const big=hit&&work.every(x=>x.rir!=null&&x.rir>=3);
+  return{maxW,hit,big,next:hit?Math.round((maxW+inc*(big?2:1))*100)/100:maxW};
 }
 const bestE=e=>Math.max(0,...e.sets.map(e1rm));
 const maxWt=e=>Math.max(0,...e.sets.map(x=>x.w||0));
@@ -219,13 +217,6 @@ function prevEntry(exId,before){for(const s of sorted()){if(s.start>=before)cont
 function prFlags(exId,s,e){let b=0,w=0,had=false;for(const x of S.sessions){if(x.start>=s.start)continue;const y=x.exercises.find(z=>z.exId===exId);if(y){had=true;b=Math.max(b,bestE(y));w=Math.max(w,maxWt(y))}}
   return{had,e1:had&&bestE(e)>b+1e-9,w:had&&maxWt(e)>w+1e-9}}
 const prTxt=f=>f.w?'<span title="Récord de peso">🏆</span>':f.e1?'<span title="Récord de 1RM estimado">🏆</span>':'';
-function compare(exId,s,e){const p=prevEntry(exId,s.start);if(!p)return{first:true};
-  const dw=Math.round((maxWt(e)-maxWt(p.e))*100)/100;let txt,cls;
-  if(dw>0){txt='+'+fmt(dw)+' kg';cls='d-up'}else if(dw<0){txt='−'+fmt(-dw)+' kg';cls='d-down'}
-  else{const dr=repsAt(e,maxWt(e))-repsAt(p.e,maxWt(p.e));if(dr>0){txt='+'+dr+' reps';cls='d-up'}else if(dr<0){txt='−'+(-dr)+' reps';cls='d-down'}else{txt='= igual';cls='d-eq'}}
-  return{p,txt,cls,de:bestE(e)-bestE(p.e)}}
-// estancado: las 3 últimas sesiones no superan el mejor 1RM estimado anterior a ellas
-function stalled(exId){const rows=exRows(exId);if(rows.length<4)return false;const bl=Math.max(...rows.slice(0,3).map(r=>bestE(r.e))),bb=Math.max(...rows.slice(3).map(r=>bestE(r.e)));return bb>0&&bl<=bb+1e-9}
 function trend(exId,days=56){const now=Date.now(),pts=exRows(exId).filter(r=>now-r.s.start<=days*864e5).map(r=>({x:r.s.start/864e5,y:bestE(r.e)})).filter(p=>p.y);
   if(pts.length<3)return null;const xs=pts.map(p=>p.x),span=Math.max(...xs)-Math.min(...xs);if(span<7)return null;
   const n=pts.length,mx=xs.reduce((a,b)=>a+b)/n,my=pts.reduce((a,p)=>a+p.y,0)/n;let sxy=0,sxx=0;for(const p of pts){sxy+=(p.x-mx)*(p.y-my);sxx+=(p.x-mx)**2}
@@ -306,8 +297,9 @@ function curCard(it){
   <div class="exhead"><b class="name" data-act="exview" data-id="${ex.id}">${esc(ex.name)}</b><span class="tag">${scheme({sets:it.sets.length,repMin:ex.repMin,repMax:ex.repMax})}${ex.rest?' · '+ex.rest+'s':''}</span></div>
   ${ex.notes?`<div class="pin">📌 ${esc(ex.notes)}</div>`:''}
   ${last?`<div class="last">Última (${dshort(last.date)}): ${last.sets.map(setTxt).join(' · ')}</div>${last.notes?`<div class="lastnote">💬 ${esc(last.notes)}</div>`:''}`:'<div class="last">Primera vez</div>'}
-  <div class="sets">${it.sets.map((s,j)=>{const ph=last?.sets?.[j]?.r??ex.repMax??ex.repMin??'';
-    return `<div class="set${s.done?' done':''}" data-s="${j}"><span class="n">${j+1}</span><input inputmode="decimal" data-f="w" value="${fmt(s.w)}" placeholder="kg"><span class="u">kg</span><input inputmode="numeric" data-f="r" value="${s.r??''}" placeholder="${esc(ph)}"><span class="u">reps</span><button class="tick" data-act="tick" aria-label="Serie hecha">✓</button></div>`}).join('')}</div>
+  <div class="sethead"><span></span><span>kg</span><span>reps</span><span>RIR</span><span></span></div>
+  <div class="sets" style="margin-top:2px">${it.sets.map((s,j)=>{const ph=last?.sets?.[j]?.r??ex.repMax??ex.repMin??'';
+    return `<div class="set${s.done?' done':''}" data-s="${j}"><span class="n">${j+1}</span><input inputmode="decimal" data-f="w" value="${fmt(s.w)}" placeholder="kg"><input inputmode="numeric" data-f="r" value="${s.r??''}" placeholder="${esc(ph)}"><input inputmode="numeric" data-f="q" value="${s.rir??''}" placeholder="–"><button class="tick" data-act="tick" aria-label="Serie hecha">✓</button></div>`}).join('')}</div>
   <div class="row gap"><button class="btn sm" data-act="addset">+ Serie</button><button class="btn sm" data-act="delset">− Serie</button></div>
   <textarea data-f="enotes" rows="1" placeholder="Nota de hoy para este ejercicio">${esc(it.notes)}</textarea>
   </div>`;
@@ -325,7 +317,7 @@ function startSession(rid){
 }
 function finishSession(){
   const a=S.active;
-  const exs=a.items.map(it=>({exId:it.exId,name:exName(it.exId),notes:it.notes,sets:it.sets.filter(s=>s.r!=null&&s.r>0).map(s=>({w:s.w,r:s.r}))})).filter(e=>e.sets.length);
+  const exs=a.items.map(it=>({exId:it.exId,name:exName(it.exId),notes:it.notes,sets:it.sets.filter(s=>s.r!=null&&s.r>0).map(s=>s.rir!=null?{w:s.w,r:s.r,rir:s.rir}:{w:s.w,r:s.r})})).filter(e=>e.sets.length);
   if(!exs.length){if(confirm('No hay ninguna serie con repeticiones. ¿Cerrar sin guardar?')){S.active=null;save();stopTimer();stack=[];go('hoy',null,false)}return}
   if(!confirm('¿Terminar y guardar la sesión?'))return;
   const s={id:a.id,routineId:a.routineId,routineName:a.routineName,start:a.start,end:Date.now(),notes:a.notes,exercises:exs};
@@ -364,15 +356,9 @@ V.summary=id=>{
   const it=[];
   for(const e of s.exercises){const ex=exById(e.exId);if(!ex)continue;const j=judge(ex,e);if(j)it.push(Object.assign({ex},j))}
   const nsets=s.exercises.reduce((a,e)=>a+e.sets.length,0);
-  const cmpRows=s.exercises.map(e=>{const c=compare(e.exId,s,e),f=prFlags(e.exId,s,e);
-    return `<div class="cmp"><div class="row"><b>${esc(exName(e.exId,e.name))} ${prTxt(f)}</b>${c.first?'<span class="delta d-eq">primera vez</span>':`<span class="delta ${c.cls}">${c.txt}</span>`}</div>
-    <small>Hoy: ${e.sets.map(setTxt).join(' · ')}</small>${c.first?'':`<small>${dshort(c.p.s.start)}: ${c.p.e.sets.map(setTxt).join(' · ')} · 1RM est. ${c.de>=0?'+':'−'}${fmt(r1(Math.abs(c.de)))} kg</small>`}
-    ${stalled(e.exId)?'<div class="warn">⚠ 3 sesiones sin superar tu mejor 1RM estimado</div>':''}</div>`}).join('');
-  const nPR=s.exercises.filter(e=>{const f=prFlags(e.exId,s,e);return f.e1||f.w}).length;
   return `<h1>Sesión guardada ✓</h1>
   <div class="card stats"><div><b>${dur(s)}</b><span class="mut">duración</span></div><div><b>${nsets}</b><span class="mut">series</span></div><div><b>${Math.round(vol(s)).toLocaleString('es-ES')}</b><span class="mut">kg volumen</span></div></div>
-  <h2>Comparado con la última vez${nPR?` · ${nPR} 🏆`:''}</h2><div class="card">${cmpRows}</div>
-  ${it.length?`<h2>Peso para la próxima vez</h2><div class="card">${it.map(x=>`<div class="sug"><div><b>${esc(x.ex.name)}</b><div class="${x.hit?'up':'keep'}">${x.hit?`Rango completado con ${fmt(x.maxW)} kg → sube`:`Hoy ${fmt(x.maxW)} kg · aún no completas ${x.ex.sets||''}×${x.ex.repMax||x.ex.repMin}`}</div></div><input inputmode="decimal" data-eid="${x.ex.id}" value="${fmt(x.next)}"></div>`).join('')}</div>`:''}
+  ${it.length?`<h2>Peso para la próxima vez</h2><div class="card">${it.map(x=>`<div class="sug"><div><b>${esc(x.ex.name)}</b><div class="${x.hit?'up':'keep'}">${x.hit?`Rango completado con ${fmt(x.maxW)} kg${x.big?' y RIR ≥3 → sube el doble':' → sube'}`:`Hoy ${fmt(x.maxW)} kg · aún no completas ${x.ex.sets||''}×${x.ex.repMax||x.ex.repMin}`}</div></div><input inputmode="decimal" data-eid="${x.ex.id}" value="${fmt(x.next)}"></div>`).join('')}</div>`:''}
   <button class="btn acc wide" data-act="applyweights">${it.length?'Guardar pesos y salir':'Listo'}</button>
   ${it.length?'<button class="link" data-act="home">Salir sin actualizar pesos</button>':''}`;
 };
@@ -385,7 +371,7 @@ V.ejercicios=()=>{
   <button class="btn ghost wide" data-act="newex">+ Nuevo ejercicio</button>
   ${list.length?`<div class="card list">${list.map(e=>{const st=exState(e);
     const w=e.weight!=null?fmt(e.weight)+' kg':st?.maxW!=null?fmt(st.maxW)+' kg':'sin peso';
-    return `<div class="qrow tap" data-act="exview" data-id="${e.id}"><span class="qn"><b>${esc(e.name)}</b><small>${w} · ${scheme(e)}${st?' · '+dshort(st.last.date):' · sin registros'}</small></span>${st?.pending?'<span class="badge">↑ subir</span>':stalled(e.id)?'<span class="wbadge">⚠ estancado</span>':'<span class="mut">›</span>'}</div>`}).join('')}</div>`:'<p class="mut">No hay ejercicios todavía.</p>'}`;
+    return `<div class="qrow tap" data-act="exview" data-id="${e.id}"><span class="qn"><b>${esc(e.name)}</b><small>${w} · ${scheme(e)}${st?' · '+dshort(st.last.date):' · sin registros'}</small></span>${st?.pending?'<span class="badge">↑ subir</span>':'<span class="mut">›</span>'}</div>`}).join('')}</div>`:'<p class="mut">No hay ejercicios todavía.</p>'}`;
 };
 let CH={m:'e1',r:'all'};
 function chartSVG(pts,unit){
@@ -408,7 +394,6 @@ V.exercise=id=>{
     <div class="seg sm">${[['1m','1 mes'],['3m','3 meses'],['all','Todo']].map(([k,l])=>`<button data-act="chr" data-id="${k}" class="${CH.r===k?'on':''}">${l}</button>`).join('')}</div></div>`:'';
   const tr=trend(id);
   const trendCard=tr?`<div class="card"><div class="mut">Tendencia del 1RM est. · últimas 8 semanas (${tr.n} sesiones)</div><div style="font-size:20px;font-weight:700;margin-top:4px;color:${tr.kgw>0.1?'var(--acc)':tr.kgw<-0.1?'var(--red)':'var(--mut)'}">${tr.kgw>=0?'+':'−'}${fmt(Math.abs(Math.round(tr.kgw*100)/100))} kg/semana <span class="mut" style="font-weight:400">(${tr.pct>=0?'+':'−'}${fmt(Math.abs(Math.round(tr.pct*10)/10))}%)</span></div></div>`:'';
-  const stall=stalled(id)?`<div class="card"><div class="warn"><b>⚠ Estancado:</b> 3 sesiones sin superar tu mejor 1RM estimado.</div><div class="mut" style="margin-top:4px">Revisa sueño y comida. Si todo está bien, baja un 10% el peso y vuelve a subir, o cambia el rango o la variante.</div></div>`:'';
   const rec={};for(const r of rows)for(const x of r.e.sets){if(!x.r||x.w==null)continue;const k=x.r;if(!rec[k]||x.w>rec[k].w||(x.w===rec[k].w&&r.s.start<rec[k].d))rec[k]={w:x.w,d:r.s.start}}
   const recKeys=Object.keys(rec).map(Number).sort((a,b)=>a-b).slice(0,15);
   const recCard=recKeys.length?`<h2>Récords por repeticiones</h2><div class="card"><table class="rec">${recKeys.map(k=>`<tr><td>${k} rep${k>1?'s':''}</td><td>${fmt(rec[k].w)} kg</td><td>${dshort(rec[k].d)}</td></tr>`).join('')}</table></div>`:'';
@@ -416,7 +401,7 @@ V.exercise=id=>{
   return `<div class="top"><button class="link" data-act="back">‹ Volver</button></div><h1 id="exh">${esc(ex.name)}</h1>
   <div class="card stats"><div><b>${ex.weight!=null?fmt(ex.weight):'–'}</b><span class="mut">kg trabajo</span></div><div><b>${rows.length}</b><span class="mut">sesiones</span></div><div><b>${best?fmt(r1(best)):'–'}</b><span class="mut">mejor 1RM est.</span></div></div>
   ${st?`<div class="card"><div class="mut">Última vez · ${dlong(st.last.date)}</div><div style="margin:4px 0">${st.last.sets.map(setTxt).join(' · ')}</div>${st.last.notes?`<div class="lastnote">💬 ${esc(st.last.notes)}</div>`:''}${status}</div>`:''}
-  ${stall}${chart}${trendCard}${recCard}
+  ${chart}${trendCard}${recCard}
   <h2>Configuración</h2>
   <div class="card">
     <label class="lbl" style="margin-top:0">Nombre</label><input data-f="name" value="${esc(ex.name)}">
@@ -474,7 +459,7 @@ V.ajustes=()=>`<h1>Ajustes</h1>
 <button class="btn wide" data-act="import">Importar copia</button>
 <button class="btn wide" data-act="exportcsv">Exportar series a CSV (Excel)</button></div>
 <div class="card"><b>Valores por defecto</b><div class="grid two"><label>Subida de peso (kg)<input inputmode="decimal" data-f="sinc" value="${fmt(S.settings.inc)}"></label><label>Descanso (s)<input inputmode="numeric" data-f="srest" value="${S.settings.rest}"></label></div></div>
-<div class="card mut">${liveEx().length} ejercicios · ${S.routines.length} rutinas · ${S.sessions.length} sesiones<br>${standalone()?'Instalada como app ✓':'Abierta en el navegador (instálala para uso offline)'} · v3</div>
+<div class="card mut">${liveEx().length} ejercicios · ${S.routines.length} rutinas · ${S.sessions.length} sesiones<br>${standalone()?'Instalada como app ✓':'Abierta en el navegador (instálala para uso offline)'} · v4</div>
 <button class="btn danger wide" data-act="wipe">Borrar todos los datos</button>`;
 
 /* ================= temporizador ================= */
@@ -502,8 +487,8 @@ async function shareFile(name,text,type){
 const stamp=()=>new Date().toISOString().slice(0,10);
 function exportCSV(){
   const q=v=>{v=String(v??'');return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-  const rows=[['fecha','sesion','ejercicio','serie','peso_kg','reps','1rm_est','nota']];
-  for(const s of [...S.sessions].sort((a,b)=>a.start-b.start))for(const e of s.exercises)e.sets.forEach((x,i)=>rows.push([new Date(s.start).toISOString().slice(0,10),s.routineName,exName(e.exId,e.name),i+1,fmt(x.w),x.r,fmt(Math.round(e1rm(x)*10)/10),i===0?e.notes:'']));
+  const rows=[['fecha','sesion','ejercicio','serie','peso_kg','reps','rir','1rm_est','nota']];
+  for(const s of [...S.sessions].sort((a,b)=>a.start-b.start))for(const e of s.exercises)e.sets.forEach((x,i)=>rows.push([new Date(s.start).toISOString().slice(0,10),s.routineName,exName(e.exId,e.name),i+1,fmt(x.w),x.r,x.rir??'',fmt(Math.round(e1rm(x)*10)/10),i===0?e.notes:'']));
   shareFile(`gymlog-series-${stamp()}.csv`,'﻿'+rows.map(r=>r.map(q).join(';')).join('\n'),'text/csv');
 }
 $('#file').addEventListener('change',ev=>{
@@ -589,7 +574,7 @@ document.addEventListener('input',ev=>{
     if(f==='snotes')S.active.notes=t.value;
     else{const c=curItem();if(!c)return;
       if(f==='enotes')c.notes=t.value;
-      else{const s=c.sets[t.closest('[data-s]').dataset.s];if(f==='w')s.w=num(t.value);if(f==='r')s.r=int(t.value)}}
+      else{const s=c.sets[t.closest('[data-s]').dataset.s];if(f==='w')s.w=num(t.value);if(f==='r')s.r=int(t.value);if(f==='q'){const v=int(t.value);s.rir=v==null?null:Math.max(0,Math.min(10,v))}}}
   }else if(view.name==='exercise'){
     const e=exById(view.arg);if(!e)return;
     if(f==='name'){e.name=t.value;$('#exh').textContent=t.value}

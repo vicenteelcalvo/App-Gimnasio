@@ -198,6 +198,10 @@ const exName=(id,fb)=>exById(id)?.name??fb??'Ejercicio';
 const liveEx=()=>S.exercises.filter(e=>!e.archived);
 const routine=id=>S.routines.find(r=>r.id===id);
 const sorted=()=>[...S.sessions].sort((a,b)=>b.start-a.start);
+// Etapas: ex.marks=[{id,t,note}]; una sesión pertenece a la etapa de la última marca con t<=start
+const marksOf=id=>[...(exById(id)?.marks||[])].sort((a,b)=>a.t-b.t);
+const eraOf=(id,start)=>{let e=0;for(const m of marksOf(id))if(m.t<=start)e=m.t;return e};
+const curEra=id=>{const m=marksOf(id);return m.length?m[m.length-1].t:0};
 function exRows(id){const rows=[];for(const s of sorted()){const e=s.exercises.find(x=>x.exId===id);if(e)rows.push({s,e})}return rows}
 function lastPerf(id){const r=exRows(id)[0];return r?Object.assign({date:r.s.start},r.e):null}
 // ¿se completó el rango con el peso máximo? → toca subir
@@ -214,10 +218,10 @@ const maxWt=e=>Math.max(0,...e.sets.map(x=>x.w||0));
 const repsAt=(e,w)=>e.sets.filter(x=>(x.w||0)===w).reduce((a,x)=>a+(x.r||0),0);
 const r1=v=>Math.round(v*10)/10;
 function prevEntry(exId,before){for(const s of sorted()){if(s.start>=before)continue;const e=s.exercises.find(x=>x.exId===exId);if(e)return{s,e}}return null}
-function prFlags(exId,s,e){let b=0,w=0,had=false;for(const x of S.sessions){if(x.start>=s.start)continue;const y=x.exercises.find(z=>z.exId===exId);if(y){had=true;b=Math.max(b,bestE(y));w=Math.max(w,maxWt(y))}}
+function prFlags(exId,s,e){let b=0,w=0,had=false;const era=eraOf(exId,s.start);for(const x of S.sessions){if(x.start>=s.start||x.start<era)continue;const y=x.exercises.find(z=>z.exId===exId);if(y){had=true;b=Math.max(b,bestE(y));w=Math.max(w,maxWt(y))}}
   return{had,e1:had&&bestE(e)>b+1e-9,w:had&&maxWt(e)>w+1e-9}}
 const prTxt=f=>f.w?'<span title="Récord de peso">🏆</span>':f.e1?'<span title="Récord de 1RM estimado">🏆</span>':'';
-function trend(exId,days=56){const now=Date.now(),pts=exRows(exId).filter(r=>now-r.s.start<=days*864e5).map(r=>({x:r.s.start/864e5,y:bestE(r.e)})).filter(p=>p.y);
+function trend(exId,days=56){const now=Date.now(),era=curEra(exId),pts=exRows(exId).filter(r=>now-r.s.start<=days*864e5&&r.s.start>=era).map(r=>({x:r.s.start/864e5,y:bestE(r.e)})).filter(p=>p.y);
   if(pts.length<3)return null;const xs=pts.map(p=>p.x),span=Math.max(...xs)-Math.min(...xs);if(span<7)return null;
   const n=pts.length,mx=xs.reduce((a,b)=>a+b)/n,my=pts.reduce((a,p)=>a+p.y,0)/n;let sxy=0,sxx=0;for(const p of pts){sxy+=(p.x-mx)*(p.y-my);sxx+=(p.x-mx)**2}
   const kgw=sxx?sxy/sxx*7:0;return{kgw,pct:my?kgw/my*100:0,n}}
@@ -373,35 +377,53 @@ V.ejercicios=()=>{
     const w=e.weight!=null?fmt(e.weight)+' kg':st?.maxW!=null?fmt(st.maxW)+' kg':'sin peso';
     return `<div class="qrow tap" data-act="exview" data-id="${e.id}"><span class="qn"><b>${esc(e.name)}</b><small>${w} · ${scheme(e)}${st?' · '+dshort(st.last.date):' · sin registros'}</small></span>${st?.pending?'<span class="badge">↑ subir</span>':'<span class="mut">›</span>'}</div>`}).join('')}</div>`:'<p class="mut">No hay ejercicios todavía.</p>'}`;
 };
-let CH={m:'e1',r:'all'};
-function chartSVG(pts,unit){
+let CH={m:'e1',r:'etapa'},MF=null;
+function chartSVG(pts,unit,marks=[]){
   if(pts.length<2)return '<div class="mut" style="margin-top:8px">Hacen falta al menos 2 sesiones en este periodo.</div>';
   const W=300,H=110,P=7,t0=pts[0].t,t1=pts[pts.length-1].t,ts=t1-t0||1;
   const lo=Math.min(...pts.map(p=>p.v)),hi=Math.max(...pts.map(p=>p.v)),sp=hi-lo||1;
   const xy=pts.map(p=>[P+(p.t-t0)/ts*(W-2*P),P+(1-(p.v-lo)/sp)*(H-2*P)].map(n=>Math.round(n*10)/10));
-  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polyline style="fill:none;stroke:var(--acc);stroke-width:2.5;vector-effect:non-scaling-stroke;stroke-linejoin:round" points="${xy.map(p=>p.join(',')).join(' ')}"/>${xy.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="2.6" style="fill:var(--acc)"/>`).join('')}</svg>
+  const ml=marks.filter(t=>t>t0&&t<=t1).map(t=>{const x=Math.round((P+(t-t0)/ts*(W-2*P))*10)/10;return `<line x1="${x}" y1="0" x2="${x}" y2="${H}" style="stroke:var(--mut);stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke"/>`}).join('');
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${ml}<polyline style="fill:none;stroke:var(--acc);stroke-width:2.5;vector-effect:non-scaling-stroke;stroke-linejoin:round" points="${xy.map(p=>p.join(',')).join(' ')}"/>${xy.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="2.6" style="fill:var(--acc)"/>`).join('')}</svg>
   <div class="chartlbl"><span>${dshort(t0)}</span><span>${fmt(r1(lo))} – ${fmt(r1(hi))} ${unit}</span><span>${dshort(t1)}</span></div>`;
 }
 V.exercise=id=>{
   const ex=exById(id);if(!ex)return V.ejercicios();
-  const rows=exRows(id),st=exState(ex);
+  const all=exRows(id),st=exState(ex),era=curEra(id),mk=marksOf(id);
+  const rows=all.filter(r=>r.s.start>=era),old=all.filter(r=>r.s.start<era);
   const best=Math.max(0,...rows.map(r=>bestE(r.e)));
   const M={e1:['1RM est.','kg',bestE],w:['Peso máx.','kg',maxWt],v:['Volumen','kg',e=>e.sets.reduce((a,x)=>a+(x.w||0)*(x.r||0),0)]};
-  const lim={'1m':31,'3m':92,all:1e9}[CH.r]*864e5,now=Date.now();
-  const pts=rows.filter(r=>now-r.s.start<=lim).map(r=>({t:r.s.start,v:M[CH.m][2](r.e)})).filter(p=>p.v).reverse();
-  const chart=rows.length?`<div class="card"><div class="seg sm">${Object.entries(M).map(([k,m])=>`<button data-act="chm" data-id="${k}" class="${CH.m===k?'on':''}">${m[0]}</button>`).join('')}</div>
-    ${chartSVG(pts,M[CH.m][1])}
-    <div class="seg sm">${[['1m','1 mes'],['3m','3 meses'],['all','Todo']].map(([k,l])=>`<button data-act="chr" data-id="${k}" class="${CH.r===k?'on':''}">${l}</button>`).join('')}</div></div>`:'';
+  if(!mk.length&&CH.r==='etapa')CH.r='all';
+  const lim={'1m':31,'3m':92,all:1e9,etapa:1e9}[CH.r]*864e5,now=Date.now();
+  const pts=(CH.r==='etapa'?rows:all).filter(r=>now-r.s.start<=lim).map(r=>({t:r.s.start,v:M[CH.m][2](r.e)})).filter(p=>p.v).reverse();
+  const ranges=(mk.length?[['etapa','Etapa']]:[]).concat([['1m','1 mes'],['3m','3 meses'],['all','Todo']]);
+  const chart=all.length?`<div class="card"><div class="seg sm">${Object.entries(M).map(([k,m])=>`<button data-act="chm" data-id="${k}" class="${CH.m===k?'on':''}">${m[0]}</button>`).join('')}</div>
+    ${chartSVG(pts,M[CH.m][1],CH.r==='etapa'?[]:mk.map(m=>m.t))}
+    <div class="seg sm">${ranges.map(([k,l])=>`<button data-act="chr" data-id="${k}" class="${CH.r===k?'on':''}">${l}</button>`).join('')}</div></div>`:'';
   const tr=trend(id);
   const trendCard=tr?`<div class="card"><div class="mut">Tendencia del 1RM est. · últimas 8 semanas (${tr.n} sesiones)</div><div style="font-size:20px;font-weight:700;margin-top:4px;color:${tr.kgw>0.1?'var(--acc)':tr.kgw<-0.1?'var(--red)':'var(--mut)'}">${tr.kgw>=0?'+':'−'}${fmt(Math.abs(Math.round(tr.kgw*100)/100))} kg/semana <span class="mut" style="font-weight:400">(${tr.pct>=0?'+':'−'}${fmt(Math.abs(Math.round(tr.pct*10)/10))}%)</span></div></div>`:'';
   const rec={};for(const r of rows)for(const x of r.e.sets){if(!x.r||x.w==null)continue;const k=x.r;if(!rec[k]||x.w>rec[k].w||(x.w===rec[k].w&&r.s.start<rec[k].d))rec[k]={w:x.w,d:r.s.start}}
   const recKeys=Object.keys(rec).map(Number).sort((a,b)=>a-b).slice(0,15);
-  const recCard=recKeys.length?`<h2>Récords por repeticiones</h2><div class="card"><table class="rec">${recKeys.map(k=>`<tr><td>${k} rep${k>1?'s':''}</td><td>${fmt(rec[k].w)} kg</td><td>${dshort(rec[k].d)}</td></tr>`).join('')}</table></div>`:'';
+  const recCard=recKeys.length?`<h2>Récords por repeticiones${era?' · etapa actual':''}</h2><div class="card"><table class="rec">${recKeys.map(k=>`<tr><td>${k} rep${k>1?'s':''}</td><td>${fmt(rec[k].w)} kg</td><td>${dshort(rec[k].d)}</td></tr>`).join('')}</table></div>`:'';
   const status=st?(st.hit?(st.pending?`<div class="up">✓ Rango completado con ${fmt(st.maxW)} kg → toca subir a ${fmt(st.next)} kg</div>`:`<div class="up">✓ Rango completado · próxima vez con ${fmt(ex.weight)} kg</div>`):`<div class="keep">Objetivo: completar ${ex.sets||'?'}×${ex.repMax||ex.repMin||'?'} con ${fmt(st.maxW)} kg</div>`):'';
+  const lastMk=mk[mk.length-1];
+  const histRow=r=>`<div class="hist"><div class="mut">${dlong(r.s.start)} · ${esc(r.s.routineName)} ${prTxt(prFlags(id,r.s,r.e))}</div><div>${r.e.sets.map(setTxt).join(' · ')}</div>${r.e.notes?`<div class="mut">${esc(r.e.notes)}</div>`:''}</div>`;
+  const oldGroups=[];{const bounds=mk.map(m=>m.t);let prev=0;for(const b of bounds){const g=old.filter(r=>r.s.start>=prev&&r.s.start<b);if(g.length)oldGroups.push({until:b,rows:g});prev=b}}
+  oldGroups.reverse();
+  const lastSess=all[0];
+  const eraCard=`<h2>Cambio de variante o técnica</h2><div class="card">
+    ${lastMk?`<div><b>Etapa actual</b> desde ${dshort(lastMk.t)}${lastMk.note?` · ${esc(lastMk.note)}`:''}</div>
+      ${mk.slice().reverse().map(m=>`<div class="row" style="margin-top:6px"><span class="mut">${dshort(m.t)}${m.note?' · '+esc(m.note):''}</span><button class="link" style="color:var(--red)" data-act="delmark" data-id="${m.id}">Quitar</button></div>`).join('')}`
+    :'<div class="mut">Si cambias la técnica, el banco o la variante, marca el cambio: los récords, la tendencia y el gráfico empezarán de cero desde ahí. El historial anterior se conserva.</div>'}
+    ${MF===id?`<input id="mknote" placeholder="Nota (opcional): p. ej. banco más inclinado" style="margin-top:10px">
+      <div class="row split" style="margin-top:8px">${lastSess?`<button class="btn sm" data-act="addmark" data-id="last">Desde la última sesión (${dshort(lastSess.s.start)})</button>`:''}<button class="btn sm" data-act="addmark" data-id="next">Desde la próxima</button></div>
+      <button class="link" data-act="cancelmark">Cancelar</button>`
+    :`<button class="btn ghost wide" data-act="openmark">+ Marcar cambio de variante</button>`}
+  </div>`;
   return `<div class="top"><button class="link" data-act="back">‹ Volver</button></div><h1 id="exh">${esc(ex.name)}</h1>
-  <div class="card stats"><div><b>${ex.weight!=null?fmt(ex.weight):'–'}</b><span class="mut">kg trabajo</span></div><div><b>${rows.length}</b><span class="mut">sesiones</span></div><div><b>${best?fmt(r1(best)):'–'}</b><span class="mut">mejor 1RM est.</span></div></div>
+  <div class="card stats"><div><b>${ex.weight!=null?fmt(ex.weight):'–'}</b><span class="mut">kg trabajo</span></div><div><b>${rows.length}</b><span class="mut">${era?'sesiones etapa':'sesiones'}</span></div><div><b>${best?fmt(r1(best)):'–'}</b><span class="mut">mejor 1RM est.</span></div></div>
   ${st?`<div class="card"><div class="mut">Última vez · ${dlong(st.last.date)}</div><div style="margin:4px 0">${st.last.sets.map(setTxt).join(' · ')}</div>${st.last.notes?`<div class="lastnote">💬 ${esc(st.last.notes)}</div>`:''}${status}</div>`:''}
-  ${chart}${trendCard}${recCard}
+  ${chart}${trendCard}${recCard}${eraCard}
   <h2>Configuración</h2>
   <div class="card">
     <label class="lbl" style="margin-top:0">Nombre</label><input data-f="name" value="${esc(ex.name)}">
@@ -417,7 +439,8 @@ V.exercise=id=>{
     <div class="mut" style="margin-top:6px">Se guarda solo.</div>
   </div>
   <h2>Historial</h2>
-  ${rows.length?`<div class="card">${rows.map(r=>`<div class="hist"><div class="mut">${dlong(r.s.start)} · ${esc(r.s.routineName)} ${prTxt(prFlags(id,r.s,r.e))}</div><div>${r.e.sets.map(setTxt).join(' · ')}</div>${r.e.notes?`<div class="mut">${esc(r.e.notes)}</div>`:''}</div>`).join('')}</div>`:'<p class="mut">Todavía no hay registros.</p>'}
+  ${rows.length?`<div class="card">${rows.map(histRow).join('')}</div>`:`<p class="mut">${era?'Aún no hay sesiones en esta etapa.':'Todavía no hay registros.'}</p>`}
+  ${oldGroups.length?`<details class="card"><summary class="mut" style="cursor:pointer">Ver etapas anteriores (${old.length} sesiones)</summary>${oldGroups.map(g=>`<div class="mut" style="margin-top:10px;font-weight:700">Hasta el ${dshort(g.until)}</div>${g.rows.map(histRow).join('')}`).join('')}</details>`:''}
   <button class="btn danger wide" data-act="delex" data-id="${ex.id}">Eliminar ejercicio</button>`;
 };
 
@@ -459,7 +482,7 @@ V.ajustes=()=>`<h1>Ajustes</h1>
 <button class="btn wide" data-act="import">Importar copia</button>
 <button class="btn wide" data-act="exportcsv">Exportar series a CSV (Excel)</button></div>
 <div class="card"><b>Valores por defecto</b><div class="grid two"><label>Subida de peso (kg)<input inputmode="decimal" data-f="sinc" value="${fmt(S.settings.inc)}"></label><label>Descanso (s)<input inputmode="numeric" data-f="srest" value="${S.settings.rest}"></label></div></div>
-<div class="card mut">${liveEx().length} ejercicios · ${S.routines.length} rutinas · ${S.sessions.length} sesiones<br>${standalone()?'Instalada como app ✓':'Abierta en el navegador (instálala para uso offline)'} · v4</div>
+<div class="card mut">${liveEx().length} ejercicios · ${S.routines.length} rutinas · ${S.sessions.length} sesiones<br>${standalone()?'Instalada como app ✓':'Abierta en el navegador (instálala para uso offline)'} · v5</div>
 <button class="btn danger wide" data-act="wipe">Borrar todos los datos</button>`;
 
 /* ================= temporizador ================= */
@@ -513,6 +536,13 @@ document.addEventListener('click',ev=>{
     case 'theme':S.settings.theme=id;save();applyTheme();render();break;
     case 'chm':CH.m=id;render();break;
     case 'chr':CH.r=id;render();break;
+    case 'openmark':MF=view.arg;render();setTimeout(()=>$('#mknote')?.focus(),50);break;
+    case 'cancelmark':MF=null;render();break;
+    case 'addmark':{const e=exById(view.arg);if(!e)break;const all=exRows(e.id);
+      const t=id==='last'&&all[0]?all[0].s.start:Date.now();
+      e.marks=(e.marks||[]).filter(m=>m.t!==t);e.marks.push({id:uid(),t,note:($('#mknote')?.value||'').trim()});
+      MF=null;CH.r='etapa';save();render();toast('Cambio marcado');break}
+    case 'delmark':{const e=exById(view.arg);if(e&&confirm('¿Quitar esta marca? Los récords y la tendencia se recalcularán.')){e.marks=(e.marks||[]).filter(m=>m.id!==id);save();render()}break}
     case 'home':stack=[];go('hoy',null,false);break;
     case 'hideinstall':S.settings.hideInstall=true;save();render();break;
     case 'resume':stack=[];go('session',null,false);break;
@@ -541,7 +571,7 @@ document.addEventListener('click',ev=>{
     case 'tadd':T.end=Math.max(T.end,Date.now())+15000;T.done=false;timerTick();break;
     case 'tclose':stopTimer();break;
     // --- ejercicios
-    case 'exview':go('exercise',id);break;
+    case 'exview':CH.r='etapa';MF=null;go('exercise',id);break;
     case 'newex':{const n=prompt('Nombre del ejercicio');if(n&&n.trim()){if(liveEx().some(e=>norm(e.name)===norm(n))){toast('Ya existe');break}const ex=mkEx({name:n.trim()});S.exercises.push(ex);save();go('exercise',ex.id)}break}
     case 'delex':{const ex=exById(id);if(!ex)break;
       if(S.active?.items.some(i=>i.exId===id)){alert('Está en la sesión en curso. Quítalo de la sesión primero.');break}
